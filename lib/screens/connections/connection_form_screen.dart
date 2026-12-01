@@ -910,18 +910,21 @@ class _ConnectionFormScreenState extends ConsumerState<ConnectionFormScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(
-                  l10n.jumpHostToggle,
-                  style: GoogleFonts.spaceGrotesk(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
-                    color: colorScheme.onSurface,
+              Material(
+                type: MaterialType.transparency,
+                child: SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    l10n.jumpHostToggle,
+                    style: GoogleFonts.spaceGrotesk(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      color: colorScheme.onSurface,
+                    ),
                   ),
+                  value: _useJumpHost,
+                  onChanged: (v) => setState(() => _useJumpHost = v),
                 ),
-                value: _useJumpHost,
-                onChanged: (v) => setState(() => _useJumpHost = v),
               ),
               if (_useJumpHost) ...[
                 const SizedBox(height: 8),
@@ -1207,18 +1210,21 @@ class _ConnectionFormScreenState extends ConsumerState<ConnectionFormScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(
-                  l10n.proxyToggle,
-                  style: GoogleFonts.spaceGrotesk(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
-                    color: colorScheme.onSurface,
+              Material(
+                type: MaterialType.transparency,
+                child: SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    l10n.proxyToggle,
+                    style: GoogleFonts.spaceGrotesk(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      color: colorScheme.onSurface,
+                    ),
                   ),
+                  value: _useProxy,
+                  onChanged: (v) => setState(() => _useProxy = v),
                 ),
-                value: _useProxy,
-                onChanged: (v) => setState(() => _useProxy = v),
               ),
               if (_useProxy) ...[
                 const SizedBox(height: 8),

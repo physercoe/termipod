@@ -28,6 +28,15 @@ class _Storage extends SecureStorageService {
 }
 
 void main() {
+  test('saved jump identity follows the effective bastion login and port', () {
+    final saved = jumpIdentity(' bastion ', null, '', 'alice');
+    expect(jumpIdentity('bastion', 22, 'alice', 'bob'), saved);
+    expect(jumpIdentity('other', 22, 'alice', 'alice'), isNot(saved));
+    expect(jumpIdentity('bastion', 2222, 'alice', 'alice'), isNot(saved));
+    expect(jumpIdentity('bastion', 22, '', 'bob'), isNot(saved));
+    expect(jumpIdentity(' ', 22, 'alice', 'alice'), isNull);
+  });
+
   test(
     'saved working user round trips with a distinct secure password',
     () async {

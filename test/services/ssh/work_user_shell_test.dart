@@ -202,7 +202,7 @@ void main() {
     'SSH login remains A while discovery, capture and input use one authenticated B channel',
     () async {
       final directory = await Directory.systemTemp.createTemp(
-        'termipod-su-client-',
+        "termipod su client's ",
       );
       final fakeSu = File('${directory.path}/su');
       await fakeSu.writeAsString(r'''#!/usr/bin/env python3

@@ -12,6 +12,7 @@ import '../../providers/connection_provider.dart';
 import '../../providers/key_provider.dart';
 import '../../providers/ssh_provider.dart';
 import '../../services/keychain/secure_storage.dart';
+import '../../services/ssh/connection_options.dart';
 import '../../services/ssh/ssh_client.dart';
 import '../../theme/design_colors.dart';
 import '../../theme/tokens.dart';
@@ -161,6 +162,22 @@ class _ConnectionFormScreenState extends ConsumerState<ConnectionFormScreen> {
   bool get _canKeepWorkPassword => _hasSavedWorkPassword &&
       _workUsernameController.text.trim() == _savedWorkUsername;
 
+  JumpIdentity? get _originalJump {
+    final c = _originalConnection;
+    return c == null ? null : jumpIdentity(c.jumpHost, c.jumpPort, c.jumpUsername, c.username);
+  }
+
+  JumpIdentity? get _currentJump => _useJumpHost
+      ? jumpIdentity(_jumpHostController.text, int.tryParse(_jumpPortController.text),
+          _jumpUsernameController.text, _usernameController.text)
+      : null;
+
+  bool get _canKeepJumpPassword =>
+      _hasSavedJumpPassword && _originalJump != null && _originalJump == _currentJump;
+
+  bool get _requiresNewJumpPassword =>
+      _originalJump != null && _originalJump != _currentJump;
+
   @override
   void dispose() {
     _nameController.dispose();
@@ -256,7 +273,7 @@ class _ConnectionFormScreenState extends ConsumerState<ConnectionFormScreen> {
       centerTitle: true,
       actions: [
         TextButton(
-          onPressed: _isSaving ? null : _save,
+          onPressed: _isSaving || _isTesting ? null : _save,
           child: _isSaving
               ? const SizedBox(
                   width: 20,
@@ -587,6 +604,7 @@ class _ConnectionFormScreenState extends ConsumerState<ConnectionFormScreen> {
     final inputColor = isDark ? DesignColors.inputDark : DesignColors.inputLight;
     return TextFormField(
       controller: _usernameController,
+      onChanged: (_) => setState(() {}),
       style: GoogleFonts.jetBrainsMono(fontSize: 14, color: colorScheme.onSurface),
       decoration: InputDecoration(
         hintText: l10n.usernameHint,
@@ -892,18 +910,21 @@ class _ConnectionFormScreenState extends ConsumerState<ConnectionFormScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(
-                  l10n.jumpHostToggle,
-                  style: GoogleFonts.spaceGrotesk(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
-                    color: colorScheme.onSurface,
+              Material(
+                type: MaterialType.transparency,
+                child: SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    l10n.jumpHostToggle,
+                    style: GoogleFonts.spaceGrotesk(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      color: colorScheme.onSurface,
+                    ),
                   ),
+                  value: _useJumpHost,
+                  onChanged: (v) => setState(() => _useJumpHost = v),
                 ),
-                value: _useJumpHost,
-                onChanged: (v) => setState(() => _useJumpHost = v),
               ),
               if (_useJumpHost) ...[
                 const SizedBox(height: 8),
@@ -911,6 +932,7 @@ class _ConnectionFormScreenState extends ConsumerState<ConnectionFormScreen> {
                 const SizedBox(height: 8),
                 TextFormField(
                   controller: _jumpHostController,
+                  onChanged: (_) => setState(() {}),
                   keyboardType: TextInputType.url,
                   style: GoogleFonts.jetBrainsMono(fontSize: 14, color: colorScheme.onSurface),
                   decoration: InputDecoration(
@@ -951,6 +973,7 @@ class _ConnectionFormScreenState extends ConsumerState<ConnectionFormScreen> {
                           const SizedBox(height: 8),
                           TextFormField(
                             controller: _jumpPortController,
+                            onChanged: (_) => setState(() {}),
                             keyboardType: TextInputType.number,
                             style: GoogleFonts.jetBrainsMono(fontSize: 14, color: colorScheme.onSurface),
                             decoration: InputDecoration(
@@ -986,6 +1009,7 @@ class _ConnectionFormScreenState extends ConsumerState<ConnectionFormScreen> {
                           const SizedBox(height: 8),
                           TextFormField(
                             controller: _jumpUsernameController,
+                            onChanged: (_) => setState(() {}),
                             style: GoogleFonts.jetBrainsMono(fontSize: 14, color: colorScheme.onSurface),
                             decoration: InputDecoration(
                               hintText: l10n.jumpUsernameHint,
@@ -1119,9 +1143,9 @@ class _ConnectionFormScreenState extends ConsumerState<ConnectionFormScreen> {
                     enableSuggestions: false,
                     style: GoogleFonts.jetBrainsMono(fontSize: 14, color: colorScheme.onSurface),
                     decoration: InputDecoration(
-                      hintText: _hasSavedJumpPassword
+                      hintText: _canKeepJumpPassword
                           ? l10n.workPasswordSavedHint
-                          : (_authMethod == 'password'
+                          : (_authMethod == 'password' && !_requiresNewJumpPassword
                               ? l10n.jumpUsernameHint
                               : l10n.passwordHint),
                       hintStyle: GoogleFonts.jetBrainsMono(color: mutedColor.withValues(alpha: 0.5)),
@@ -1150,8 +1174,8 @@ class _ConnectionFormScreenState extends ConsumerState<ConnectionFormScreen> {
                     validator: (value) {
                       if (_useJumpHost &&
                           _jumpAuthMethod == 'password' &&
-                          _authMethod != 'password' &&
-                          !_hasSavedJumpPassword &&
+                          (_requiresNewJumpPassword ||
+                              (_authMethod != 'password' && !_canKeepJumpPassword)) &&
                           (value == null || value.isEmpty)) {
                         return l10n.passwordRequiredError;
                       }
@@ -1186,18 +1210,21 @@ class _ConnectionFormScreenState extends ConsumerState<ConnectionFormScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(
-                  l10n.proxyToggle,
-                  style: GoogleFonts.spaceGrotesk(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
-                    color: colorScheme.onSurface,
+              Material(
+                type: MaterialType.transparency,
+                child: SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    l10n.proxyToggle,
+                    style: GoogleFonts.spaceGrotesk(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      color: colorScheme.onSurface,
+                    ),
                   ),
+                  value: _useProxy,
+                  onChanged: (v) => setState(() => _useProxy = v),
                 ),
-                value: _useProxy,
-                onChanged: (v) => setState(() => _useProxy = v),
               ),
               if (_useProxy) ...[
                 const SizedBox(height: 8),
@@ -1366,7 +1393,7 @@ class _ConnectionFormScreenState extends ConsumerState<ConnectionFormScreen> {
             width: double.infinity,
             height: 56,
             child: ElevatedButton(
-              onPressed: _isTesting ? null : _testConnection,
+              onPressed: _isTesting || _isSaving ? null : _testConnection,
               style: ElevatedButton.styleFrom(
                 backgroundColor: colorScheme.primary,
                 foregroundColor: colorScheme.onPrimary,
@@ -1469,6 +1496,13 @@ class _ConnectionFormScreenState extends ConsumerState<ConnectionFormScreen> {
     setState(() => _isTesting = true);
 
     final sshClient = SshClient();
+    final host = _hostController.text.trim();
+    final port = int.tryParse(_portController.text) ?? 22;
+    final login = _usernameController.text.trim();
+    final jump = _currentJump;
+    final jumpAuth = _jumpAuthMethod;
+    final jumpKeyId = _jumpSelectedKeyId;
+    final enteredJumpPassword = _jumpPasswordController.text;
     String? errorMessage;
     bool tmuxInstalled = false;
 
@@ -1505,28 +1539,27 @@ class _ConnectionFormScreenState extends ConsumerState<ConnectionFormScreen> {
       String? jumpPassword;
       String? jumpPrivateKey;
       String? jumpPassphrase;
-      if (_useJumpHost) {
+      if (jump != null) {
         final storage = SecureStorageService();
-        if (_jumpAuthMethod == 'key') {
-          if (_jumpSelectedKeyId == null) {
+        if (jumpAuth == 'key') {
+          if (jumpKeyId == null) {
             throw SshAuthenticationError(l10n.keyRequiredError);
           }
-          jumpPrivateKey = await storage.getPrivateKey(_jumpSelectedKeyId!);
-          jumpPassphrase = await storage.getPassphrase(_jumpSelectedKeyId!);
+          jumpPrivateKey = await storage.getPrivateKey(jumpKeyId);
+          jumpPassphrase = await storage.getPassphrase(jumpKeyId);
           if (jumpPrivateKey == null) {
             throw SshAuthenticationError(l10n.privateKeyNotFoundError);
           }
         } else {
-          final enteredJumpPassword = _jumpPasswordController.text;
           if (enteredJumpPassword.isNotEmpty) {
             jumpPassword = enteredJumpPassword;
-          } else if (widget.isEditing) {
+          } else if (jump == _originalJump) {
             final savedJumpPassword =
                 await storage.getPassword('${widget.connectionId}_jump');
             jumpPassword = savedJumpPassword != null && savedJumpPassword.isNotEmpty
                 ? savedJumpPassword
                 : password;
-          } else {
+          } else if (_originalJump == null) {
             jumpPassword = password;
           }
           if (jumpPassword == null || jumpPassword.isEmpty) {
@@ -1536,9 +1569,9 @@ class _ConnectionFormScreenState extends ConsumerState<ConnectionFormScreen> {
       }
 
       await sshClient.connect(
-        host: _hostController.text.trim(),
-        port: int.tryParse(_portController.text) ?? 22,
-        username: _usernameController.text.trim(),
+        host: host,
+        port: port,
+        username: login,
         options: SshConnectOptions(
           password: password,
           privateKey: privateKey,
@@ -1547,10 +1580,9 @@ class _ConnectionFormScreenState extends ConsumerState<ConnectionFormScreen> {
           workUsername: _terminalMode == 'tmux' && _workUsernameController.text.trim().isNotEmpty
               ? _workUsernameController.text.trim() : null,
           workPassword: await _workPassword(),
-          jumpHost: _useJumpHost ? _jumpHostController.text.trim() : null,
-          jumpPort: _useJumpHost ? int.tryParse(_jumpPortController.text) ?? 22 : null,
-          jumpUsername: _useJumpHost && _jumpUsernameController.text.trim().isNotEmpty
-              ? _jumpUsernameController.text.trim() : null,
+          jumpHost: jump?.host,
+          jumpPort: jump?.port,
+          jumpUsername: jump?.username,
           jumpPassword: jumpPassword,
           jumpPrivateKey: jumpPrivateKey,
           jumpPassphrase: jumpPassphrase,
@@ -1619,28 +1651,6 @@ class _ConnectionFormScreenState extends ConsumerState<ConnectionFormScreen> {
       final connectionId = widget.connectionId ?? const Uuid().v4();
       developer.log('Connection ID: $connectionId (isEditing: ${widget.isEditing})', name: 'ConnectionForm');
 
-      final storage = SecureStorageService();
-      if (_authMethod == 'password' && _passwordController.text.isNotEmpty) {
-        developer.log('Saving password to secure storage...', name: 'ConnectionForm');
-        await storage.savePassword(connectionId, _passwordController.text);
-        developer.log('Password saved successfully', name: 'ConnectionForm');
-      }
-
-      if (_useJumpHost && _jumpAuthMethod == 'password') {
-        if (_jumpPasswordController.text.isNotEmpty) {
-          await storage.savePassword('${connectionId}_jump', _jumpPasswordController.text);
-        }
-      } else {
-        await storage.deletePassword('${connectionId}_jump');
-      }
-
-      final workPassword = await _workPassword();
-      if (workPassword != null) {
-        await storage.savePassword('${connectionId}_su', workPassword);
-      } else {
-        await storage.deletePassword('${connectionId}_su');
-      }
-
       final saveTmuxPath = _tmuxPathController.text.trim();
       final saveDeepLinkId = _deepLinkIdController.text.trim();
       final connection = Connection(
@@ -1674,6 +1684,27 @@ class _ConnectionFormScreenState extends ConsumerState<ConnectionFormScreen> {
       );
       developer.log('Connection object created: ${connection.name}', name: 'ConnectionForm');
 
+      final jumpPassword = _jumpPasswordController.text;
+      final usesJumpPassword = connection.jumpAuthMethod == 'password';
+      if (usesJumpPassword && _requiresNewJumpPassword && jumpPassword.isEmpty) {
+        throw SshAuthenticationError(AppLocalizations.of(context)!.passwordRequiredError);
+      }
+      final sameJump = _currentJump != null && _originalJump == _currentJump;
+      final storage = SecureStorageService();
+      if (_authMethod == 'password' && _passwordController.text.isNotEmpty) {
+        await storage.savePassword(connectionId, _passwordController.text);
+      }
+      final workPassword = await _workPassword();
+      if (workPassword != null) {
+        await storage.savePassword('${connectionId}_su', workPassword);
+      } else {
+        await storage.deletePassword('${connectionId}_su');
+      }
+      // Remove the old credential before publishing a different endpoint.
+      if (!sameJump || !usesJumpPassword) {
+        await storage.deletePassword('${connectionId}_jump');
+      }
+
       if (widget.isEditing) {
         developer.log('Updating existing connection...', name: 'ConnectionForm');
         await ref.read(connectionsProvider.notifier).update(connection);
@@ -1682,6 +1713,10 @@ class _ConnectionFormScreenState extends ConsumerState<ConnectionFormScreen> {
         developer.log('Adding new connection...', name: 'ConnectionForm');
         await ref.read(connectionsProvider.notifier).add(connection);
         developer.log('Connection added successfully', name: 'ConnectionForm');
+      }
+
+      if (usesJumpPassword && jumpPassword.isNotEmpty) {
+        await storage.savePassword('${connectionId}_jump', jumpPassword);
       }
 
       final workUserChanged = widget.isEditing &&

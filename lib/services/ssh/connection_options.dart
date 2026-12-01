@@ -2,6 +2,15 @@ import '../../providers/connection_provider.dart';
 import '../keychain/secure_storage.dart';
 import 'ssh_client.dart';
 
+typedef JumpIdentity = ({String host, int port, String username});
+
+JumpIdentity? jumpIdentity(String? host, int? port, String? user, String login) {
+  final name = host?.trim() ?? '';
+  if (name.isEmpty) return null;
+  final username = user?.trim() ?? '';
+  return (host: name, port: port ?? 22, username: username.isEmpty ? login.trim() : username);
+}
+
 /// Shared credential loading for terminal and web-service connections.
 Future<SshConnectOptions> loadSshOptions(
   Connection connection, {

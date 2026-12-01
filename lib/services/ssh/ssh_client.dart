@@ -167,6 +167,21 @@ class SshEvents {
 /// SSH接続状態
 enum SshConnectionState { disconnected, connecting, connected, error }
 
+/// Each transport may answer one conventional hidden password challenge.
+/// Other PAM conversations require input that the saved password cannot supply.
+SSHUserInfoRequestHandler passwordChallengeHandler(String password) {
+  var sent = false;
+  return (request) {
+    if (request.prompts.isEmpty) return const <String>[];
+    if (sent || request.prompts.length != 1) return null;
+    final prompt = request.prompts.single;
+    final label = prompt.promptText.trim().toLowerCase();
+    if (prompt.echo || (label != 'password:' && label != 'password')) return null;
+    sent = true;
+    return [password];
+  };
+}
+
 /// SSHクライアント
 ///
 /// dartssh2をラップし、SSH接続を管理する。
@@ -201,7 +216,6 @@ class SshClient {
     String username,
     SshConnectOptions options,
   ) {
-    var sentKeyboardInteractivePassword = false;
     return SSHClient(
       SshIdentificationSocket(socket),
       username: username,
@@ -217,15 +231,7 @@ class SshClient {
       // Answer a single prompt at most once so wrong credentials never loop.
       onUserInfoRequest: options.password == null
           ? null
-          : (request) {
-              if (request.prompts.isEmpty) return const <String>[];
-              if (!sentKeyboardInteractivePassword &&
-                  request.prompts.length == 1) {
-                sentKeyboardInteractivePassword = true;
-                return <String>[options.password!];
-              }
-              return null;
-            },
+          : passwordChallengeHandler(options.password!),
     );
   }
 
@@ -264,6 +270,7 @@ class SshClient {
   SshConnectOptions? _options;
   Future<void>? _terminalSetup;
   Future<void>? _persistentShellRestart;
+  Stopwatch? _lastShellRestart;
   Future<void>? _probeInFlight;
   bool _closing = false;
   bool _disposed = false;
@@ -706,6 +713,7 @@ class SshClient {
     _jumpClient = null;
     _terminalSetup = null;
     _persistentShellRestart = null;
+    _lastShellRestart = null;
 
     // Close both hops immediately, before awaiting terminal subscriptions.
     // A socket that has not yet acquired an SSH transport needs destruction
@@ -738,6 +746,7 @@ class SshClient {
   Future<void> _startPersistentShell({Duration? timeout}) async {
     if (_client == null) return;
 
+    _lastShellRestart = _stopwatchFactory()..start();
     try {
       _persistentShell = PersistentShell(_client!);
       await _persistentShell!.start(timeout: timeout);
@@ -806,7 +815,7 @@ class SshClient {
     }
     final resolved = command.replaceAllMapped(
       RegExp(r'(^|;\s*)tmux\b'),
-      (m) => '${m[1]}$_tmuxPath',
+      (m) => '${m[1]}${_shellEscape(_tmuxPath!)}',
     );
     if (resolved != command) {
       debugPrint('_resolveTmuxCommand: "$command" => "$resolved"');
@@ -1006,9 +1015,8 @@ class SshClient {
       throw SshConnectionError('Not connected');
     }
 
-    final resolvedCommand = _resolveTmuxCommand(command);
     if (_options?.workUsername != null) {
-      return execTerminal(resolvedCommand, timeout: timeout);
+      return execTerminal(command, timeout: timeout);
     }
 
     // Fall back to a one-shot exec() if the persistent shell is unavailable,
@@ -1016,11 +1024,11 @@ class SshClient {
     // polling permanently degraded to per-tick SSH channels.
     if (_persistentShell == null || !_persistentShell!.isStarted) {
       _schedulePersistentShellRestart();
-      return exec(resolvedCommand, timeout: timeout);
+      return exec(command, timeout: timeout);
     }
 
     try {
-      return await _persistentShell!.exec(resolvedCommand, timeout: timeout);
+      return await _persistentShell!.exec(_resolveTmuxCommand(command), timeout: timeout);
     } on PersistentShellError catch (e) {
       if (_persistentShell != null && !_persistentShell!.isStarted) {
         _schedulePersistentShellRestart();
@@ -1029,7 +1037,7 @@ class SshClient {
       // command rejected before it was sent (for example a busy shell) may
       // use the ordinary channel fallback.
       if (e.mayHaveExecuted) rethrow;
-      return exec(resolvedCommand, timeout: timeout);
+      return exec(command, timeout: timeout);
     }
   }
 
@@ -1043,6 +1051,10 @@ class SshClient {
         _persistentShellRestart != null) {
       return;
     }
+    final last = _lastShellRestart;
+    if (last != null && last.elapsed < const Duration(seconds: 30)) return;
+    // Also bound retries when the channel opens successfully but exits immediately.
+    _lastShellRestart = _stopwatchFactory()..start();
     final transport = _client!;
     late final Future<void> restart;
     restart = () async {

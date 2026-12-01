@@ -1,6 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
+// dartssh2 exposes the callback but does not re-export its request types.
+// ignore: implementation_imports
+import 'package:dartssh2/src/ssh_userauth.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:termipod/services/ssh/ssh_client.dart';
 
@@ -18,6 +23,7 @@ class _Socket implements SSHSocket {
 }
 
 class _Transport implements SSHClient {
+  String? commandOutput;
   final ended = Completer<void>();
   Completer<void>? pong;
   int pings = 0;
@@ -69,6 +75,9 @@ class _Transport implements SSHClient {
   }) async {
     commands++;
     executedCommands.add(command);
+    if (commandOutput != null && command != '/bin/sh') {
+      return _OutputSession(commandOutput!);
+    }
     throw StateError('Shell startup unavailable');
   }
 
@@ -85,6 +94,19 @@ class _Transport implements SSHClient {
 }
 
 class _ForwardSocket extends _Socket implements SSHForwardChannel {}
+
+class _OutputSession extends Fake implements SSHSession {
+  _OutputSession(this.output);
+  final String output;
+  @override
+  Stream<Uint8List> get stdout => Stream.value(utf8.encode(output));
+  @override
+  Stream<Uint8List> get stderr => const Stream.empty();
+  @override
+  int get exitCode => 0;
+  @override
+  void close() {}
+}
 
 class _TestStopwatch extends Fake implements Stopwatch {
   _TestStopwatch(this.now);
@@ -113,6 +135,60 @@ Future<SshClient> connect(_Transport transport) async {
 }
 
 void main() {
+  test('only one hidden password prompt receives a stored password', () async {
+    final handler = passwordChallengeHandler('secret');
+    Future<List<String>?> answer(List<SSHUserInfoPrompt> prompts) async =>
+        handler(SSHUserInfoRequest('', '', prompts));
+    expect(await answer([]), isEmpty);
+    final hidden = SSHUserInfoPrompt(' Password: ', false);
+    for (final prompts in [
+      [SSHUserInfoPrompt('Password:', true)],
+      [SSHUserInfoPrompt('Verification code:', false)],
+      [SSHUserInfoPrompt('New password:', false)],
+      [hidden, SSHUserInfoPrompt('OTP:', false)],
+    ]) {
+      expect(await answer(prompts), isNull);
+    }
+    expect(await answer([hidden]), ['secret']);
+    expect(await answer([hidden]), isNull);
+  });
+
+  test('rejected shells back off while one-shot polls keep succeeding', () async {
+    var now = DateTime.utc(2026);
+    final transport = _Transport()..commandOutput = 'ok';
+    final client = SshClient(
+      stopwatchFactory: () => _TestStopwatch(() => now),
+      socketConnector: (_, _, _) async => _Socket(),
+      transportFactory: (_, _, _) => transport,
+    );
+    await client.connect(host: 'host', port: 22, username: 'user',
+        options: const SshConnectOptions(password: 'test'));
+    await client.prepareTerminal();
+    int attempts() => transport.executedCommands.where((c) => c == '/bin/sh').length;
+    expect(attempts(), 1);
+    for (var i = 0; i < 3; i++) {
+      expect(await client.execPersistent('echo ok'), 'ok');
+    }
+    expect(attempts(), 1);
+    now = now.add(const Duration(seconds: 30));
+    expect(await client.execPersistent('echo ok'), 'ok');
+    expect(await client.execPersistent('echo ok'), 'ok');
+    expect(attempts(), 2);
+    await client.dispose();
+  });
+
+  test('discovered tmux path is quoted once in commands and fallback polls', () async {
+    final transport = _Transport()..commandOutput = "/home/Ann O'Brien/bin/tmux";
+    final client = await connect(transport);
+    await client.prepareTerminal();
+    const exe = r"'/home/Ann O'\''Brien/bin/tmux'";
+    await client.execTerminal('tmux list-sessions');
+    expect(transport.executedCommands.last, '$exe list-sessions');
+    await client.execPersistent('tmux capture-pane; tmux display-message');
+    expect(transport.executedCommands.last, '$exe capture-pane; $exe display-message');
+    await client.dispose();
+  });
+
   testWidgets('jump key and target password get independent login budgets', (
     tester,
   ) async {

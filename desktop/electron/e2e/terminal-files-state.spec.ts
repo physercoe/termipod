@@ -212,7 +212,7 @@ test('switching Files -> Terminal -> Files preserves remote/local directory, lis
   // Switching away to another workbench job, hiding the dock, and returning to
   // Terminal must also preserve the Files state and scroll offset.
   await page.locator('[data-job="fleet"]').click();
-  await page.locator('.term-dock-hide').click();
+  await page.locator('button[title="Show / hide the terminal dock"]').click();
   await expect(page.locator('.sftp-panel')).toBeHidden();
   await page.locator('[data-job="terminal"]').click();
   await expect(page.locator('.sftp-panel')).toBeVisible();

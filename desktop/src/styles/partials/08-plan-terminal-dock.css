@@ -227,7 +227,7 @@ button.hero-row:hover {
 .link-btn.danger { color: var(--danger, #d33); }
 
 /* ---- SFTP file-transfer panel ---- */
-.sftp-panel { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.sftp-panel { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; min-height: 0; }
 .sftp-bar {
   display: flex;
   align-items: center;

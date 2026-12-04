@@ -3,18 +3,22 @@ import { useT } from '../i18n';
 import { FileTransferPanel } from '../surfaces/FileTransferPanel';
 import { listConnections } from '../state/connections';
 import { Screen } from './Screen';
+import {
+  initialSessionSubView,
+  selectSessionSubView,
+  type SessionSubView,
+} from './sessionSubView';
 import { useTerminals, type TermTab } from './store';
 import { WebServicePanel } from './WebServicePanel';
 
-/// The session-area sub-view kinds: terminal | files | web services (SSH only).
-type SubView = 'term' | 'files' | 'web';
-
 /// One terminal tab's content. SSH tabs keep terminal / files / web-service
 /// sub-views (SFTP and local forwards ride the SSH session); local shells show
-/// only the terminal. The `<Screen>`
-/// stays mounted across sub-view switches — hiding it (not unmounting) keeps the
-/// session alive. (tmux control was removed on desktop — redundant with native
-/// panes; the director drives shells directly.)
+/// only the terminal. `<Screen>` mounts immediately and stays mounted across
+/// sub-view switches; Files and Web services mount lazily on first visit and
+/// stay mounted (CSS-hidden) so switching back to Terminal never loses the
+/// remote/local directory state, listing, scroll position, or form inputs.
+/// (tmux control was removed on desktop — redundant with native panes; the
+/// director drives shells directly.)
 ///
 /// Embedded agent web UIs (`kimi web`, later opencode, …) used to live here as a
 /// terminal sub-tab. They moved to the assistant panel as **local-agent options**
@@ -22,15 +26,19 @@ type SubView = 'term' | 'files' | 'web';
 /// shell and remote SSH, not a view of a terminal session.
 export function SessionView({
   tab,
+  visible = true,
   onReconnect,
   reconnecting,
 }: {
   tab: TermTab;
+  visible?: boolean;
   onReconnect?: () => void;
   reconnecting?: boolean;
 }): JSX.Element {
   const t = useT();
-  const [view, setView] = useState<SubView>('term');
+  const [subView, setSubView] = useState(initialSessionSubView);
+  const view = subView.active;
+  const setView = (next: SessionSubView): void => setSubView((current) => selectSessionSubView(current, next));
   const isSsh = tab.kind === 'ssh';
   const markActivity = useTerminals((s) => s.markActivity);
   const saved = tab.connId === undefined ? undefined : listConnections().find((connection) => connection.id === tab.connId);
@@ -61,8 +69,16 @@ export function SessionView({
             onActivity={() => markActivity(tab.id)}
           />
         </div>
-        {isSsh && view === 'files' && <FileTransferPanel sessionId={tab.sessionId} />}
-        {isSsh && view === 'web' && <WebServicePanel sessionId={tab.sessionId} sshHost={sshHost} />}
+        {isSsh && subView.mounted.files && (
+          <div className={view === 'files' ? 'term-view' : 'term-view hidden'}>
+            <FileTransferPanel sessionId={tab.sessionId} active={visible && view === 'files'} />
+          </div>
+        )}
+        {isSsh && subView.mounted.web && (
+          <div className={view === 'web' ? 'term-view' : 'term-view hidden'}>
+            <WebServicePanel sessionId={tab.sessionId} sshHost={sshHost} />
+          </div>
+        )}
       </div>
     </div>
   );

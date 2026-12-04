@@ -49,8 +49,8 @@ function message(error: unknown): string {
 
 /**
  * A renderer-lifetime queue, keyed by SSH session. It deliberately lives
- * outside React: switching the session sub-view unmounts FileTransferPanel,
- * but must not cancel the job or discard its progress.
+ * outside React so transfers survive any view transition or remount without
+ * cancelling the job or discarding progress.
  */
 export class SftpTransferQueue {
   private readonly jobs = new Map<string, InternalTransfer[]>();

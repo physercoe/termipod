@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import {
   sftpCancel,
   onSftpProgress,
@@ -44,6 +44,7 @@ import {
   type FileSort,
   type FileSortKey,
 } from '../ssh/fileListing';
+import { shouldLoadRemoteDir, type LoadedRemoteListing } from '../terminal/sessionSubView';
 
 /// Two-pane file transfer (FileZilla-style): the local machine on the left, the
 /// remote host (over the session's SFTP subsystem) on the right.
@@ -325,7 +326,13 @@ function TransferProgress({
   );
 }
 
-export function FileTransferPanel({ sessionId }: { sessionId: string }): JSX.Element {
+export function FileTransferPanel({
+  sessionId,
+  active = true,
+}: {
+  sessionId: string;
+  active?: boolean;
+}): JSX.Element {
   const t = useT();
   const confirm = useConfirm();
   const ctxMenu = useContextMenu();
@@ -356,6 +363,17 @@ export function FileTransferPanel({ sessionId }: { sessionId: string }): JSX.Ele
   const [localColumnWidths, setLocalColumnWidths] = useState(() => loadColumnWidths('local'));
   const [remoteColumnWidths, setRemoteColumnWidths] = useState(() => loadColumnWidths('remote'));
   const dualRef = useRef<HTMLDivElement>(null);
+  const localListRef = useRef<HTMLDivElement>(null);
+  const remoteListRef = useRef<HTMLDivElement>(null);
+  const localScrollRef = useRef({ top: 0, left: 0 });
+  const remoteScrollRef = useRef({ top: 0, left: 0 });
+  const mountedRef = useRef(true);
+  const remoteReqSeqRef = useRef(0);
+  const localReqSeqRef = useRef(0);
+  const loadedRemoteRef = useRef<LoadedRemoteListing | null>(null);
+  const lastLoadedRemoteDirRef = useRef<string | null>(null);
+  const lastLoadedLocalPathRef = useRef<string | null>(null);
+  const localStaleRef = useRef(false);
   const panePersistTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const columnPersistTimers = useRef<Partial<Record<SftpPaneSide, ReturnType<typeof setTimeout>>>>({});
   const sortedLocalEntries = useMemo(() => sortFileEntries(local?.entries ?? [], lSort), [local?.entries, lSort]);
@@ -370,14 +388,15 @@ export function FileTransferPanel({ sessionId }: { sessionId: string }): JSX.Ele
     new Set(transfers.filter((transfer) => transfer.status === 'done' || transfer.status === 'error').map((transfer) => transfer.id)),
   );
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
       if (panePersistTimer.current !== undefined) clearTimeout(panePersistTimer.current);
       if (columnPersistTimers.current.local !== undefined) clearTimeout(columnPersistTimers.current.local);
       if (columnPersistTimers.current.remote !== undefined) clearTimeout(columnPersistTimers.current.remote);
-    },
-    [],
-  );
+    };
+  }, []);
 
   const resizePanes = useCallback((dx: number): void => {
     const available = dualRef.current?.clientWidth ?? 0;
@@ -427,36 +446,65 @@ export function FileTransferPanel({ sessionId }: { sessionId: string }): JSX.Ele
 
   const loadRemote = useCallback(
     async (path: string): Promise<void> => {
+      const seq = ++remoteReqSeqRef.current;
+      loadedRemoteRef.current = { sessionId, dir: path };
       setRBusy(true);
       setErr(null);
       try {
-        setREntries(await sftpList(sessionId, path));
+        const entries = await sftpList(sessionId, path);
+        if (!mountedRef.current || seq !== remoteReqSeqRef.current) return;
+        const dirChanged = lastLoadedRemoteDirRef.current !== null && lastLoadedRemoteDirRef.current !== path;
+        lastLoadedRemoteDirRef.current = path;
+        setREntries(entries);
+        if (dirChanged) {
+          remoteScrollRef.current = { top: 0, left: 0 };
+          if (remoteListRef.current !== null) {
+            remoteListRef.current.scrollTop = 0;
+            remoteListRef.current.scrollLeft = 0;
+          }
+        }
       } catch (e) {
+        if (!mountedRef.current || seq !== remoteReqSeqRef.current) return;
+        loadedRemoteRef.current = null;
         setErr(msg(e));
       } finally {
-        setRBusy(false);
+        if (mountedRef.current && seq === remoteReqSeqRef.current) setRBusy(false);
       }
     },
     [sessionId],
   );
 
   const loadLocal = useCallback(async (path: string): Promise<void> => {
+    const seq = ++localReqSeqRef.current;
+    localStaleRef.current = false;
     setLBusy(true);
     setErr(null);
     try {
       const listing = await localList(path);
+      if (!mountedRef.current || seq !== localReqSeqRef.current) return;
+      const dirChanged = lastLoadedLocalPathRef.current !== null && lastLoadedLocalPathRef.current !== listing.path;
+      lastLoadedLocalPathRef.current = listing.path;
       setLocal(listing);
       setLpath(listing.path);
+      if (dirChanged) {
+        localScrollRef.current = { top: 0, left: 0 };
+        if (localListRef.current !== null) {
+          localListRef.current.scrollTop = 0;
+          localListRef.current.scrollLeft = 0;
+        }
+      }
     } catch (e) {
+      if (!mountedRef.current || seq !== localReqSeqRef.current) return;
       setErr(msg(e));
     } finally {
-      setLBusy(false);
+      if (mountedRef.current && seq === localReqSeqRef.current) setLBusy(false);
     }
   }, []);
 
   useEffect(() => {
+    if (!shouldLoadRemoteDir({ active, sessionId, dir: rdir, loaded: loadedRemoteRef.current })) return;
     void loadRemote(rdir);
-  }, [rdir, loadRemote]);
+  }, [active, rdir, sessionId, loadRemote]);
 
   // Seed the local pane at the user's home on mount.
   useEffect(() => {
@@ -465,9 +513,29 @@ export function FileTransferPanel({ sessionId }: { sessionId: string }): JSX.Ele
       .catch((e) => setErr(msg(e)));
   }, [loadLocal]);
 
-  // Refresh whichever pane received bytes when a background job settles while
-  // this view is mounted. If it settled while unmounted, the normal mount loads
-  // already fetch the latest directory contents.
+  // Refresh a local listing that became stale from a background download while
+  // this panel was CSS-hidden, and restore scroll offsets lost by `display: none`.
+  useEffect(() => {
+    if (active && localStaleRef.current && local !== null) {
+      void loadLocal(local.path);
+    }
+  }, [active, local, loadLocal]);
+
+  useLayoutEffect(() => {
+    if (!active) return;
+    if (localListRef.current !== null) {
+      localListRef.current.scrollTop = localScrollRef.current.top;
+      localListRef.current.scrollLeft = localScrollRef.current.left;
+    }
+    if (remoteListRef.current !== null) {
+      remoteListRef.current.scrollTop = remoteScrollRef.current.top;
+      remoteListRef.current.scrollLeft = remoteScrollRef.current.left;
+    }
+  }, [active]);
+
+  // Refresh whichever pane received bytes when a background job settles. If the
+  // panel is CSS-hidden while the user is in Terminal, defer the refresh until
+  // they switch back to Files so the current directory refreshes in place.
   useEffect(() => {
     let refreshLocal = false;
     let refreshRemote = false;
@@ -478,9 +546,15 @@ export function FileTransferPanel({ sessionId }: { sessionId: string }): JSX.Ele
       if (transfer.status === 'done' && transfer.dir === 'down') refreshLocal = true;
       if (transfer.status === 'done' && transfer.dir === 'up') refreshRemote = true;
     }
-    if (refreshLocal && local !== null) void loadLocal(local.path);
-    if (refreshRemote) void loadRemote(rdir);
-  }, [transfers, local, loadLocal, loadRemote, rdir]);
+    if (refreshLocal && local !== null) {
+      if (active) void loadLocal(local.path);
+      else localStaleRef.current = true;
+    }
+    if (refreshRemote) {
+      if (active) void loadRemote(rdir);
+      else loadedRemoteRef.current = null;
+    }
+  }, [active, transfers, local, loadLocal, loadRemote, rdir]);
 
   // A transfer would clobber an existing entry — confirm first. The destination
   // directory is already listed in memory (what the user is looking at), so the
@@ -823,8 +897,13 @@ export function FileTransferPanel({ sessionId }: { sessionId: string }): JSX.Ele
             </button>
           </div>
           <div
+            ref={localListRef}
             className="sftp-list scroll"
             style={columnStyle(localColumnWidths)}
+            onScroll={(e) => {
+              if (!active) return;
+              localScrollRef.current = { top: e.currentTarget.scrollTop, left: e.currentTarget.scrollLeft };
+            }}
             onContextMenu={(e) =>
               ctxMenu.open(e, [
                 { label: t('sftp.newFolder'), disabled: busy, onClick: () => void newLocalFolder() },
@@ -916,8 +995,13 @@ export function FileTransferPanel({ sessionId }: { sessionId: string }): JSX.Ele
             </button>
           </div>
           <div
+            ref={remoteListRef}
             className="sftp-list scroll"
             style={columnStyle(remoteColumnWidths)}
+            onScroll={(e) => {
+              if (!active) return;
+              remoteScrollRef.current = { top: e.currentTarget.scrollTop, left: e.currentTarget.scrollLeft };
+            }}
             onContextMenu={(e) =>
               ctxMenu.open(e, [
                 { label: t('sftp.newFolder'), disabled: busy, onClick: () => void newRemoteFolder() },

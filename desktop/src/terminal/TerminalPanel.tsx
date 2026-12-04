@@ -876,6 +876,7 @@ export function TerminalPanel(): JSX.Element {
                     <div className="term-pane-body">
                       <SessionView
                         tab={tab}
+                        visible={visible && shown}
                         onReconnect={() => void reconnect(tab)}
                         reconnecting={reconnectingId === tab.id}
                       />
